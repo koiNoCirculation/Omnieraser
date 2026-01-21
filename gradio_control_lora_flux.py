@@ -1,6 +1,5 @@
 import io
 import os
-import torch
 import random
 
 import gradio as gr
@@ -11,13 +10,19 @@ import torch
 from diffusers import FluxTransformer2DModel
 from diffusers.utils import load_image
 from pipeline_flux_control_removal import FluxControlRemovalPipeline
-
+from diffusers import BitsAndBytesConfig as DiffusersBitsAndBytesConfig
+from diffusers.quantizers import PipelineQuantizationConfig
+from transformers import BitsAndBytesConfig as TransformersBitsAndBytesConfig
+import argparse
 torch.set_grad_enabled(False)
 os.environ['GRADIO_TEMP_DIR'] = './tmp'
 
+parser = argparse.ArgumentParser(prog="Omnieraser Controlnet gradio demo")
+parser.add_argument("--quantize8bit", default=False, type=bool)
+args = parser.parse_args()
+quantize8bit = args.quantize8bit
+
 image_path = mask_path = None
-image_examples = [...] 
-image_path = mask_path =None
 image_examples = [
     [
         "example/image/3c43156c-2b44-4ebf-9c47-7707ec60b166.png",
@@ -32,26 +37,25 @@ image_examples = [
         "example/mask/0f900fe8-6eab-4f85-8121-29cac9509b94.png"
     ],
     [
-        "example/image/3ed1ee18-33b0-4964-b679-0e214a0d8848.png",
-        "example/mask/3ed1ee18-33b0-4964-b679-0e214a0d8848.png"
+        "example/image/1a8e07fa-0138-4c80-90e5-7cd020f6fa2c.png",
+        "example/mask/1a8e07fa-0138-4c80-90e5-7cd020f6fa2c.png"
     ],
     [
-        "example/image/9a3b6af9-c733-46a4-88d4-d77604194102.png",
-        "example/mask/9a3b6af9-c733-46a4-88d4-d77604194102.png"
+        "example/image/1dca0631-881a-4c70-a18f-c34b049db463.png",
+        "example/mask/1dca0631-881a-4c70-a18f-c34b049db463.png"
     ],
     [
-        "example/image/87cdf3e2-0fa1-4d80-a228-cbb4aba3f44f.png",
-        "example/mask/87cdf3e2-0fa1-4d80-a228-cbb4aba3f44f.png"
+        "example/image/1ea0ad33-d348-467e-a44a-0d8cea188a7c.png",
+        "example/mask/1ea0ad33-d348-467e-a44a-0d8cea188a7c.png"
     ],
     [
-        "example/image/55dd199b-d99b-47a2-a691-edfd92233a6b.png",
-        "example/mask/55dd199b-d99b-47a2-a691-edfd92233a6b.png"
+        "example/image/3c43156c-2b44-4ebf-9c47-7707ec60b166.png",
+        "example/mask/3c43156c-2b44-4ebf-9c47-7707ec60b166.png"
     ]
     
 ]
 
-    
-def load_model(base_model_path, lora_path):
+def load_model(base_model_path, lora_path, quantize_8bit=True):
     global pipe
     transformer = FluxTransformer2DModel.from_pretrained(base_model_path, subfolder='transformer', torch_dtype=torch.bfloat16)
     gr.Info(str(f"Model loading: {int((40 / 100) * 100)}%"))
@@ -65,21 +69,36 @@ def load_model(base_model_path, lora_path):
             dtype=transformer.dtype,
             device=transformer.device,
         )
+        x_emb_weight = transformer.x_embedder.weight
+        x_emb_bias = transformer.x_embedder.bias
         new_linear.weight.zero_()
-        new_linear.weight[:, :initial_input_channels].copy_(transformer.x_embedder.weight)
+        new_linear.weight[:, :initial_input_channels].copy_(x_emb_weight)
 
-        if transformer.x_embedder.bias is not None:
-            new_linear.bias.copy_(transformer.x_embedder.bias)
+        if x_emb_bias is not None:
+            new_linear.bias.copy_(x_emb_bias)
 
+        if quantize_8bit:
+            # idk why, but without using the original x_embedder, the output looks like QR Code lol
+            del transformer
+            transformer = FluxTransformer2DModel.from_pretrained(base_model_path, subfolder='transformer',
+                                                                       torch_dtype=torch.bfloat16,
+                                                                       quantization_config=DiffusersBitsAndBytesConfig(
+                                                                           load_in_8bit=True) if quantize_8bit else None)
         transformer.x_embedder = new_linear
         transformer.register_to_config(in_channels=initial_input_channels*4)
 
     pipe = FluxControlRemovalPipeline.from_pretrained(
         base_model_path,
         transformer=transformer,
-        torch_dtype=torch.bfloat16
+        torch_dtype=torch.bfloat16,
+        quantization_config=PipelineQuantizationConfig(
+            quant_mapping={
+                "text_encoder_2": TransformersBitsAndBytesConfig(load_in_8bit=True)
+            }
+        ) if quantize_8bit else None
     ).to("cuda")
-    pipe.transformer.to(torch.bfloat16)
+    if not quantize_8bit:
+        pipe.transformer.to(torch.bfloat16)
     gr.Info(str(f"Model loading: {int((80 / 100) * 100)}%"))
     gr.Info(str(f"Inject LoRA: {lora_path}"))
     pipe.load_lora_weights(lora_path, weight_name="pytorch_lora_weights.safetensors")
@@ -92,7 +111,8 @@ def set_seed(seed):
     np.random.seed(seed)
     random.seed(seed)
 
-    
+
+@torch.no_grad()
 def predict(
     input_image,
     prompt,
@@ -275,7 +295,7 @@ with gr.Blocks(
 ) as demo:
     base_model_path = 'black-forest-labs/FLUX.1-dev'
     lora_path = 'theSure/Omnieraser'
-    load_model(base_model_path=base_model_path, lora_path=lora_path)
+    load_model(base_model_path=base_model_path, lora_path=lora_path, quantize_8bit=quantize8bit)
 
     ddim_steps = gr.Slider(visible=False, value=28)
     scale = gr.Slider(visible=False, value=3.5)
@@ -369,6 +389,4 @@ if __name__ == '__main__':
     demo.queue()
     demo.launch(
         server_name="0.0.0.0",
-        server_port=7999,
-        show_api=False,
-    )
+        server_port=7999)

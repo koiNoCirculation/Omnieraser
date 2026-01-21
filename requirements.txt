@@ -5,13 +5,13 @@ datasets
 safetensors
 tokenizers
 bitsandbytes
-transformers
+transformers==4.57.6
 sentencepiece
+tensorboard==2.17.0
 numpy==1.24.3
 accelerate==1.2.1
 fastapi==0.115.6
-gradio==3.49.0
-tensorboard==2.17.0
-git+https://github.com/huggingface/diffusers.git
+gradio==6.3.0
+diffusers==0.36.0
 opencv-python==4.11.0.86
 peft>=0.15.0

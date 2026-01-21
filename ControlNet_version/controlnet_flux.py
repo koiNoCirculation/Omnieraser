@@ -8,6 +8,7 @@ from diffusers.configuration_utils import ConfigMixin, register_to_config
 from diffusers.loaders import PeftAdapterMixin
 from diffusers.models.modeling_utils import ModelMixin
 from diffusers.models.attention_processor import AttentionProcessor
+from diffusers.models.transformers.transformer_flux import FluxPosEmbed
 from diffusers.utils import (
     USE_PEFT_BACKEND,
     is_torch_version,
@@ -15,14 +16,13 @@ from diffusers.utils import (
     scale_lora_layers,
     unscale_lora_layers,
 )
-from diffusers.models.controlnet import BaseOutput, zero_module
+from diffusers.models.controlnet import ControlNetOutput, zero_module
 from diffusers.models.embeddings import (
     CombinedTimestepGuidanceTextProjEmbeddings,
     CombinedTimestepTextProjEmbeddings,
 )
 from diffusers.models.modeling_outputs import Transformer2DModelOutput
 from transformer_flux import (
-    EmbedND,
     FluxSingleTransformerBlock,
     FluxTransformerBlock,
 )
@@ -32,7 +32,7 @@ logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 
 @dataclass
-class FluxControlNetOutput(BaseOutput):
+class FluxControlNetOutput(ControlNetOutput):
     controlnet_block_samples: Tuple[torch.Tensor]
     controlnet_single_block_samples: Tuple[torch.Tensor]
 
@@ -58,10 +58,11 @@ class FluxControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         super().__init__()
         self.out_channels = in_channels
         self.inner_dim = num_attention_heads * attention_head_dim
-
-        self.pos_embed = EmbedND(
-            dim=self.inner_dim, theta=10000, axes_dim=axes_dims_rope
-        )
+        # adapt to newer version of diffusers
+        self.pos_embed = FluxPosEmbed(theta=10000, axes_dim=axes_dims_rope)
+        #self.pos_embed = EmbedND(
+        #    dim=self.inner_dim, theta=10000, axes_dim=axes_dims_rope
+        #)
         text_time_guidance_cls = (
             CombinedTimestepGuidanceTextProjEmbeddings
             if guidance_embeds
@@ -293,10 +294,9 @@ class FluxControlNetModel(ModelMixin, ConfigMixin, PeftAdapterMixin):
         )
         encoder_hidden_states = self.context_embedder(encoder_hidden_states)
 
-        txt_ids = txt_ids.expand(img_ids.size(0), -1, -1)
-        ids = torch.cat((txt_ids, img_ids), dim=1)
+        # change to logic in newer versions of diffusers.
+        ids = torch.cat((txt_ids[0], img_ids[0]), dim=0)
         image_rotary_emb = self.pos_embed(ids)
-        # print(ids.shape, image_rotary_emb.shape)
 
         block_samples = ()
         for _, block in enumerate(self.transformer_blocks):

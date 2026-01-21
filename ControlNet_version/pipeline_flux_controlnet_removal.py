@@ -27,7 +27,7 @@ from diffusers.utils.torch_utils import randn_tensor
 from diffusers.pipelines.pipeline_utils import DiffusionPipeline
 from diffusers.pipelines.flux.pipeline_output import FluxPipelineOutput
 
-from transformer_flux import FluxTransformer2DModel
+from diffusers.models.transformers import FluxTransformer2DModel
 from controlnet_flux import FluxControlNetModel
 
 if is_torch_xla_available():
@@ -679,7 +679,6 @@ class FluxControlNetInpaintingPipeline(DiffusionPipeline, FluxLoraLoaderMixin):
             image_latents - self.vae.config.shift_factor
         ) * self.vae.config.scaling_factor
         image_latents = image_latents.to(dtype)
-
         mask = torch.nn.functional.interpolate(
             mask, size=(height // self.vae_scale_factor * 2, width // self.vae_scale_factor * 2)
         )
@@ -888,7 +887,7 @@ class FluxControlNetInpaintingPipeline(DiffusionPipeline, FluxLoraLoaderMixin):
                 batch_size=batch_size * num_images_per_prompt,
                 num_images_per_prompt=num_images_per_prompt,
                 device=device,
-                dtype=dtype,
+                dtype=torch.bfloat16, # hardcode bf16 because when quantization is applied, data type can be int8 and cause exception
                 do_classifier_free_guidance=self.do_classifier_free_guidance,
             )
 
